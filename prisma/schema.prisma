@@ -1,0 +1,68 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ProjectStatus {
+  PENDING
+  PAID
+  OVERDUE
+}
+
+model Client {
+  id        String    @id @default(cuid())
+  name      String
+  createdAt DateTime  @default(now())
+  projects  Project[]
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  name        String
+  client      Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId    String
+  amount      Float
+  currency    String
+  paymentDate DateTime?
+  status      ProjectStatus @default(PENDING)
+  hoursSpent  Float         @default(0)
+  createdAt   DateTime      @default(now())
+}
+
+model Expense {
+  id        String   @id @default(cuid())
+  name      String
+  amount    Float
+  currency  String
+  recurring Boolean  @default(false)
+  date      DateTime
+  createdAt DateTime @default(now())
+}
+
+model Dividend {
+  id        String   @id @default(cuid())
+  amount    Float
+  currency  String
+  date      DateTime
+  createdAt DateTime @default(now())
+}
+
+model Settings {
+  id                Int      @id @default(1)
+  baseCurrency      String   @default("EUR")
+  exchangeRates     Json     @default("{}")
+  taxRatePercent    Float    @default(20)
+  salaryAmount      Float    @default(2000)
+  cushionGoalMonths Int      @default(6)
+  basketLife        Float    @default(50)
+  basketCushion     Float    @default(20)
+  basketInvest      Float    @default(15)
+  basketDevelopment Float    @default(10)
+  basketFree        Float    @default(5)
+  isDemo            Boolean  @default(true)
+  updatedAt         DateTime @updatedAt
+}
