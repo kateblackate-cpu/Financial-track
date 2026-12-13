@@ -1,25 +1,18 @@
+// Ручное заполнение пустой базы начальными данными (обычно не нужно:
+// приложение само загрузит их при первом открытии).
 import { PrismaClient } from "@prisma/client";
-import { seedDemoData } from "../src/lib/seed-demo";
+import { seedInitialData } from "../src/lib/seed";
 
 const prisma = new PrismaClient();
 
 async function main() {
-  await prisma.dividend.deleteMany();
-  await prisma.project.deleteMany();
-  await prisma.expense.deleteMany();
-  await prisma.client.deleteMany();
-  await prisma.settings.deleteMany();
-
-  await seedDemoData(prisma, new Date());
-
-  console.log("Демо-данные загружены.");
+  const meta = await prisma.appMeta.findUnique({ where: { id: 1 } });
+  if (meta?.seededAt) {
+    console.log("База уже заполнена — пропускаю. Для сброса используйте Settings → «Вернуть начальные данные».");
+    return;
+  }
+  await seedInitialData(prisma);
+  console.log("Начальные данные загружены.");
 }
 
-main()
-  .catch((e) => {
-    console.error(e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+main().finally(() => prisma.$disconnect());

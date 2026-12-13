@@ -1,178 +1,118 @@
-import { getAllData } from "@/lib/data";
-import { Card, SectionTitle } from "@/components/ui";
-import { updateSettings, addCurrency, removeCurrency } from "@/app/actions/settings";
-import { clearDemoData } from "@/app/actions/data";
+import { prisma } from "@/lib/prisma";
+import { getRefOptions } from "@/lib/data";
+import { eur, monthLabel } from "@/lib/format";
+import { PageHeader, Section, Tag, type Nature } from "@/components/ui";
+import { EntityForm, Editor } from "@/components/EntityForm";
+import { restoreBackup, resetToSeed } from "@/app/actions/data";
+
+const GROUPS: [string, string][] = [
+  ["finance", "Финансы и налоги"],
+  ["targets", "Цели"],
+  ["probability", "Стартовые вероятности сделок"],
+  ["capacity", "Capacity"],
+  ["audience", "Аудитория и репутация"],
+];
+
+const STATUS: Record<string, { kind: Nature; label: string }> = {
+  CONFIRMED: { kind: "fact", label: "Подтверждено" },
+  ASSUMPTION: { kind: "assume", label: "Допущение" },
+  ESTIMATE: { kind: "assume", label: "Оценка" },
+  TARGET: { kind: "target", label: "Цель" },
+};
+
+function fmt(value: number | null, unit: string) {
+  if (value == null) return <Tag kind="unknown">неизвестно</Tag>;
+  if (unit === "eur") return eur(Math.round(value * 100));
+  if (unit === "ratio") return `${(value * 100).toLocaleString("ru-RU", { maximumFractionDigits: 1 })}%`;
+  if (unit === "hours") return `${value} ч`;
+  if (unit === "weeks") return `${value} нед.`;
+  return value.toLocaleString("ru-RU");
+}
 
 export default async function SettingsPage() {
-  const { settings, isDemo } = await getAllData();
-  const currencies = Object.keys(settings.exchangeRates).sort();
-
+  const [params, targets, kpis] = await Promise.all([
+    prisma.parameter.findMany({ where: { archivedAt: null }, orderBy: { sortOrder: "asc" } }),
+    prisma.monthlyTarget.findMany({ where: { archivedAt: null }, orderBy: { month: "asc" } }),
+    prisma.kpiTarget.findMany({ where: { archivedAt: null }, orderBy: [{ sortOrder: "asc" }, { month: "asc" }] }),
+  ]);
+  const refs = await getRefOptions();
+  const back = "/settings";
   return (
     <div>
-      <SectionTitle>Настройки</SectionTitle>
+      <PageHeader title="Settings" sub="Все допущения редактируемы; показатели пересчитываются сразу. Ставки вводятся долей: 0.26 = 26%. Пустое значение = неизвестно." />
 
-      <Card className="mb-8">
-        <h2 className="mb-4 text-sm font-medium text-fg-muted">Валюта и курсы обмена</h2>
-        <p className="mb-4 text-xs text-fg-muted">
-          Курс — это сколько единиц базовой валюты стоит 1 единица другой валюты. Курсы вводятся
-          вручную, без внешних сервисов.
-        </p>
-        <form action={updateSettings} className="mb-6 space-y-3">
-          <div className="flex items-center gap-3">
-            <label className="w-40 shrink-0 text-sm text-fg-muted" htmlFor="baseCurrency">
-              Базовая валюта
-            </label>
-            <select
-              id="baseCurrency"
-              name="baseCurrency"
-              defaultValue={settings.baseCurrency}
-              className="rounded border border-border bg-surface px-2 py-1 text-sm outline-none focus:border-accent"
-            >
-              {currencies.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {currencies
-            .filter((c) => c !== settings.baseCurrency)
-            .map((c) => (
-              <div key={c} className="flex items-center gap-3">
-                <label className="w-40 shrink-0 text-sm text-fg-muted" htmlFor={`rate_${c}`}>
-                  1 {c} =
-                </label>
-                <input
-                  id={`rate_${c}`}
-                  name={`rate_${c}`}
-                  type="number"
-                  min="0"
-                  step="0.0001"
-                  defaultValue={settings.exchangeRates[c]}
-                  className="w-28 rounded border border-border bg-surface px-2 py-1 text-sm outline-none focus:border-accent"
-                />
-                <span className="text-sm text-fg-muted">{settings.baseCurrency}</span>
+      {GROUPS.map(([g, title]) => (
+        <Section key={g} title={title} id={g}>
+          <div className="card divide-y divide-line">
+            {params.filter((p) => p.group === g).map((p) => (
+              <div key={p.id} className="px-4 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-sm">{p.label}</span> <Tag kind={STATUS[p.status].kind}>{STATUS[p.status].label}</Tag>
+                    {p.note && <div className="text-xs text-fg-muted">{p.note}</div>}
+                  </div>
+                  <div className="num serif text-lg">{fmt(p.value, p.unit)}</div>
+                </div>
+                <Editor label="Изменить">
+                  <EntityForm entity="parameter" record={p} back={`${back}#${g}`} refs={refs} compact />
+                </Editor>
               </div>
             ))}
+          </div>
+        </Section>
+      ))}
 
-          <button type="submit" className="rounded bg-accent px-4 py-2 text-sm font-medium text-white">
-            Сохранить валюты
-          </button>
-        </form>
-
-        <div className="mb-4 space-y-2">
-          {currencies
-            .filter((c) => c !== settings.baseCurrency)
-            .map((c) => (
-              <form key={c} action={removeCurrency} className="flex items-center gap-3">
-                <input type="hidden" name="code" value={c} />
-                <span className="text-sm text-fg-muted">{c}</span>
-                <button type="submit" className="text-xs text-fg-muted hover:text-warning">
-                  Удалить валюту
-                </button>
-              </form>
-            ))}
+      <Section title="Цели выручки по месяцам (лист Forecast · не прогноз)" id="targets-monthly">
+        <div className="card divide-y divide-line">
+          {targets.map((t) => (
+            <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+              <span className="text-sm">{monthLabel(t.month)}</span>
+              <span className="num v-target">{eur(t.targetCents)}</span>
+              <div className="w-full"><Editor label="Изменить"><EntityForm entity="monthlyTarget" record={t} back={back} refs={refs} compact allowArchive /></Editor></div>
+            </div>
+          ))}
         </div>
+        <div className="mt-2"><Editor label="+ Месяц"><EntityForm entity="monthlyTarget" back={back} refs={refs} compact /></Editor></div>
+      </Section>
 
-        <details>
-          <summary className="cursor-pointer text-sm text-fg-muted">Добавить валюту</summary>
-          <form action={addCurrency} className="mt-3 flex flex-wrap items-center gap-2">
-            <input
-              name="code"
-              required
-              placeholder="Код, напр. GBP"
-              maxLength={6}
-              className="w-32 rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            />
-            <input
-              name="rate"
-              type="number"
-              min="0"
-              step="0.0001"
-              required
-              placeholder={`Курс к ${settings.baseCurrency}`}
-              className="w-40 rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            />
-            <button type="submit" className="rounded border border-border px-4 py-2 text-sm">
-              Добавить
-            </button>
+      <Section title="KPI по месяцам (цель, не прогноз)">
+        <div className="card divide-y divide-line">
+          {kpis.map((k) => (
+            <div key={k.id} className="px-4 py-1.5 text-sm">
+              <div className="flex justify-between gap-2"><span>{k.metric} · {k.month}</span><span className="v-target">{k.target}</span></div>
+              <Editor label="Изменить"><EntityForm entity="kpiTarget" record={k} back={back} refs={refs} compact allowArchive /></Editor>
+            </div>
+          ))}
+        </div>
+        <div className="mt-2"><Editor label="+ KPI"><EntityForm entity="kpiTarget" back={back} refs={refs} compact /></Editor></div>
+      </Section>
+
+      <Section title="Данные: экспорт, резервная копия, восстановление" id="data">
+        <div className="card grid gap-6 p-4 lg:grid-cols-3">
+          <div>
+            <div className="mb-2 font-medium">Экспорт</div>
+            <ul className="space-y-1 text-sm">
+              <li><a className="link" href="/api/export?format=json">Полная резервная копия (JSON)</a></li>
+              <li><a className="link" href="/api/export?format=csv&what=transactions">Операции (CSV)</a></li>
+              <li><a className="link" href="/api/export?format=csv&what=pipeline">Pipeline (CSV)</a></li>
+              <li><a className="link" href="/api/export?format=csv&what=deals">Сделки (CSV)</a></li>
+              <li><a className="link" href="/api/export?format=csv&what=tasks">Задачи (CSV)</a></li>
+            </ul>
+          </div>
+          <form action={restoreBackup} className="text-sm">
+            <div className="mb-2 font-medium">Восстановить из JSON</div>
+            <input type="file" name="file" accept="application/json,.json" className="field mb-2" />
+            <label className="mb-2 flex items-center gap-2"><input type="checkbox" name="confirm" /> Заменить все текущие данные</label>
+            <button className="btn btn-ghost btn-sm">Восстановить</button>
           </form>
-        </details>
-      </Card>
-
-      <Card className="mb-8">
-        <h2 className="mb-4 text-sm font-medium text-fg-muted">Налог, зарплата, подушка</h2>
-        <form action={updateSettings} className="space-y-4">
-          <div className="flex items-center gap-3">
-            <label className="w-56 shrink-0 text-sm text-fg-muted" htmlFor="taxRatePercent">
-              Налоговая ставка
-            </label>
-            <input
-              id="taxRatePercent"
-              name="taxRatePercent"
-              type="number"
-              min="0"
-              max="100"
-              step="0.1"
-              defaultValue={settings.taxRatePercent}
-              className="w-28 rounded border border-border bg-surface px-2 py-1 text-sm outline-none focus:border-accent"
-            />
-            <span className="text-sm text-fg-muted">%</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <label className="w-56 shrink-0 text-sm text-fg-muted" htmlFor="salaryAmount">
-              Моя зарплата
-            </label>
-            <input
-              id="salaryAmount"
-              name="salaryAmount"
-              type="number"
-              min="0"
-              step="10"
-              defaultValue={settings.salaryAmount}
-              className="w-28 rounded border border-border bg-surface px-2 py-1 text-sm outline-none focus:border-accent"
-            />
-            <span className="text-sm text-fg-muted">{settings.baseCurrency} / мес.</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <label className="w-56 shrink-0 text-sm text-fg-muted" htmlFor="cushionGoalMonths">
-              Цель подушки
-            </label>
-            <input
-              id="cushionGoalMonths"
-              name="cushionGoalMonths"
-              type="number"
-              min="1"
-              step="1"
-              defaultValue={settings.cushionGoalMonths}
-              className="w-28 rounded border border-border bg-surface px-2 py-1 text-sm outline-none focus:border-accent"
-            />
-            <span className="text-sm text-fg-muted">мес. обязательных трат</span>
-          </div>
-          <button type="submit" className="rounded bg-accent px-4 py-2 text-sm font-medium text-white">
-            Сохранить
-          </button>
-        </form>
-      </Card>
-
-      <Card>
-        <h2 className="mb-2 text-sm font-medium text-fg-muted">Данные</h2>
-        {isDemo ? (
-          <>
-            <p className="mb-4 text-sm text-fg-muted">
-              Сейчас в приложении демо-данные. Очистите их, когда будете готовы вносить свои цифры.
-            </p>
-            <form action={clearDemoData}>
-              <button type="submit" className="rounded border border-border px-4 py-2 text-sm">
-                Очистить демо и начать со своих данных
-              </button>
-            </form>
-          </>
-        ) : (
-          <p className="text-sm text-fg-muted">Демо-данные уже очищены — это ваши собственные данные.</p>
-        )}
-      </Card>
+          <form action={resetToSeed} className="text-sm">
+            <div className="mb-2 font-medium">Вернуть начальные данные</div>
+            <p className="mb-2 text-xs text-fg-muted">Удалит всё введённое и заново загрузит данные из ТЗ и Excel. Сначала сделайте экспорт.</p>
+            <input name="confirm" placeholder="Введите СБРОС" className="field mb-2" />
+            <button className="btn btn-ghost btn-sm">Сбросить</button>
+          </form>
+        </div>
+      </Section>
     </div>
   );
 }

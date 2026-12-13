@@ -1,222 +1,64 @@
-import { getAllData } from "@/lib/data";
-import { monthKey, revenueForMonth, expectedRevenueForMonth, averageInvoiceAmount, isOverdue } from "@/lib/calculations";
-import { formatMoney, formatDate } from "@/lib/format";
-import { Card, SectionTitle, StatRow, EmptyState, WarningBanner } from "@/components/ui";
-import { DemoBanner } from "@/components/DemoBanner";
-import { StatusSelect } from "@/components/StatusSelect";
-import { createProject, deleteProject } from "@/app/actions/projects";
-import { createClient } from "@/app/actions/clients";
+import { prisma } from "@/lib/prisma";
+import { getRefOptions, getSummary } from "@/lib/data";
+import { effectiveRate, toISO } from "@/lib/calc";
+import { dateShort, eur, hours } from "@/lib/format";
+import { Empty, PageHeader, Progress, Section, Tag } from "@/components/ui";
+import { EntityForm, Editor } from "@/components/EntityForm";
+import { TaskRow } from "@/components/TaskRow";
 
-export default async function ProjectsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ import?: string }>;
-}) {
-  const { settings, isDemo, clients, projects } = await getAllData();
-  const { import: importResult } = await searchParams;
-  const now = new Date();
-  const currentMonth = monthKey(now);
-  const currencies = Array.from(new Set([settings.baseCurrency, ...Object.keys(settings.exchangeRates)]));
-
-  const receivedThisMonth = revenueForMonth(projects, settings, currentMonth);
-  const expected = expectedRevenueForMonth(projects, settings, currentMonth);
-  const avgInvoice = averageInvoiceAmount(projects, settings);
-  const overdueProjects = projects.filter((p) => isOverdue(p, now));
-
+export default async function ProjectsPage() {
+  const s = await getSummary();
+  const refs = await getRefOptions();
+  const back = "/projects";
+  const projects = await prisma.project.findMany({ where: { archivedAt: null }, orderBy: { createdAt: "asc" }, include: { contact: true, contract: true } });
   return (
     <div>
-      <SectionTitle>Проекты и доход</SectionTitle>
-      {isDemo && <DemoBanner />}
-
-      {importResult !== undefined && (
-        <div className="mb-6 text-sm text-fg-muted">
-          {importResult === "error" || importResult === "empty"
-            ? "Не удалось импортировать файл. Проверьте формат CSV."
-            : `Импортировано проектов: ${importResult}.`}
-        </div>
-      )}
-
-      <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card>
-          <StatRow label="Получено в этом месяце" value={formatMoney(receivedThisMonth, settings.baseCurrency)} />
-        </Card>
-        <Card>
-          <StatRow label="Ожидается" value={formatMoney(expected, settings.baseCurrency)} />
-        </Card>
-        <Card>
-          <StatRow label="Средний чек" value={formatMoney(avgInvoice, settings.baseCurrency)} />
-        </Card>
-      </div>
-
-      {overdueProjects.length > 0 && (
-        <div className="mb-8">
-          <WarningBanner>
-            Просрочено больше чем на 14 дней: {overdueProjects.map((p) => p.name).join(", ")}
-          </WarningBanner>
-        </div>
-      )}
-
-      {clients.length === 0 ? (
-        <Card className="mb-8">
-          <p className="mb-4 text-sm text-fg-muted">
-            Сначала добавьте клиента — проекты привязаны к клиентам.
-          </p>
-          <form action={createClient} className="flex gap-2">
-            <input
-              name="name"
-              required
-              placeholder="Название клиента"
-              className="flex-1 rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            />
-            <button type="submit" className="rounded bg-accent px-4 py-2 text-sm font-medium text-white">
-              Добавить
-            </button>
-          </form>
-        </Card>
-      ) : (
-        <Card className="mb-8">
-          <h2 className="mb-4 text-sm font-medium text-fg-muted">Новый проект</h2>
-          <form action={createProject} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <input
-              name="name"
-              required
-              placeholder="Название проекта"
-              className="rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent sm:col-span-2"
-            />
-            <select
-              name="clientId"
-              required
-              className="rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            >
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <select
-              name="status"
-              defaultValue="PENDING"
-              className="rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            >
-              <option value="PENDING">Ожидается</option>
-              <option value="PAID">Оплачен</option>
-              <option value="OVERDUE">Просрочен</option>
-            </select>
-            <input
-              name="amount"
-              type="number"
-              min="0"
-              step="0.01"
-              required
-              placeholder="Сумма"
-              className="rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            />
-            <select
-              name="currency"
-              defaultValue={settings.baseCurrency}
-              className="rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            >
-              {currencies.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-            <input
-              name="paymentDate"
-              type="date"
-              className="rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            />
-            <input
-              name="hoursSpent"
-              type="number"
-              min="0"
-              step="0.5"
-              placeholder="Потраченные часы"
-              className="rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-            />
-            <button
-              type="submit"
-              className="rounded bg-accent px-4 py-2 text-sm font-medium text-white sm:col-span-2"
-            >
-              Добавить проект
-            </button>
-          </form>
-
-          <details className="mt-4">
-            <summary className="cursor-pointer text-sm text-fg-muted">Добавить нового клиента</summary>
-            <form action={createClient} className="mt-3 flex gap-2">
-              <input
-                name="name"
-                required
-                placeholder="Название клиента"
-                className="flex-1 rounded border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
-              />
-              <button type="submit" className="rounded border border-border px-4 py-2 text-sm">
-                Добавить
-              </button>
-            </form>
-          </details>
-        </Card>
-      )}
-
-      <Card>
-        <h2 className="mb-4 text-sm font-medium text-fg-muted">Все проекты</h2>
-        {projects.length === 0 ? (
-          <EmptyState>Проектов пока нет.</EmptyState>
-        ) : (
-          <ul className="divide-y divide-border">
-            {projects.map((p) => {
-              const overdue = isOverdue(p, now);
-              return (
-                <li key={p.id} className="flex flex-wrap items-center gap-3 py-3">
-                  <div className="min-w-[180px] flex-1">
-                    <div className="text-sm font-medium text-fg">{p.name}</div>
-                    <div className="text-xs text-fg-muted">
-                      {p.clientName}
-                      {p.paymentDate ? ` · ${formatDate(p.paymentDate)}` : ""}
-                      {p.hoursSpent > 0 ? ` · ${p.hoursSpent} ч` : ""}
-                    </div>
-                    {overdue && <div className="mt-1 text-xs text-warning">Просрочено больше 14 дней</div>}
-                  </div>
-                  <div className="figure text-sm font-medium text-fg">
-                    {formatMoney(p.amount, p.currency)}
-                  </div>
-                  <StatusSelect projectId={p.id} status={p.status} />
-                  <form action={deleteProject}>
-                    <input type="hidden" name="id" value={p.id} />
-                    <button type="submit" className="text-xs text-fg-muted hover:text-warning">
-                      Удалить
-                    </button>
-                  </form>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
-
-      <Card className="mt-8">
-        <h2 className="mb-4 text-sm font-medium text-fg-muted">Экспорт и импорт</h2>
-        <div className="flex flex-wrap items-center gap-6">
-          <a href="/api/export" className="text-sm font-medium text-fg underline underline-offset-4">
-            Скачать все данные в CSV
-          </a>
-          <form action="/api/import" method="post" encType="multipart/form-data" className="flex items-center gap-2">
-            <input
-              type="file"
-              name="file"
-              accept=".csv,text/csv"
-              required
-              className="text-sm text-fg-muted"
-            />
-            <button type="submit" className="rounded border border-border px-3 py-2 text-sm">
-              Импортировать проекты
-            </button>
-          </form>
-        </div>
-      </Card>
+      <PageHeader title="Client Projects" sub="Этапы, deliverables, часы и деньги по проекту. Клиентские задачи учитываются отдельно от тройки недели." />
+      {projects.length === 0 && <Empty>Нет проектов.</Empty>}
+      {projects.map((pr) => {
+        const tasks = s.tasks.filter((t) => t.projectId === pr.id);
+        const minutes = tasks.reduce((a, t) => a + t.actualMinutes, 0);
+        // поступления по договору проекта: через счета или строки графика договора
+        const invIds = new Set(s.fin.invRows.filter((i) => i.contractId && i.contractId === pr.contractId).map((i) => i.id));
+        const payIds = new Set(s.fin.payRows.filter((p) => p.contractId && p.contractId === pr.contractId).map((p) => p.id));
+        const received = s.fin.txs.filter((t) => t.type === "INCOME" && ((t.invoiceId && invIds.has(t.invoiceId)) || (t.paymentId && payIds.has(t.paymentId)))).reduce((a, t) => a + t.amountCents, 0);
+        const rate = effectiveRate(received, minutes);
+        return (
+          <section key={pr.id} className="mb-8">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ink pb-2">
+              <h2 className="serif text-xl">{pr.title}</h2>
+              <span className="text-xs text-fg-muted">{pr.contact?.name} · дедлайн {dateShort(toISO(pr.deadline))} · {pr.status}</span>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <div className="card p-3">
+                <div className="eyebrow">Часы</div>
+                <div className="num serif mt-1 text-xl">{hours(minutes)}{pr.budgetHours != null && ` / ${pr.budgetHours} ч`}</div>
+                {pr.budgetHours != null && <div className="mt-2"><Progress ratio={minutes / 60 / pr.budgetHours} tone={minutes / 60 > pr.budgetHours ? "risk" : undefined} /></div>}
+              </div>
+              <div className="card p-3">
+                <div className="eyebrow flex justify-between">Получено по договору <Tag kind="fact" /></div>
+                <div className="num serif mt-1 text-xl">{eur(received)}</div>
+                <div className="text-xs text-fg-muted">{pr.contract ? pr.contract.title : "договор не привязан"}</div>
+              </div>
+              <div className="card p-3">
+                <div className="eyebrow">Эффективная ставка</div>
+                <div className="num serif mt-1 text-xl">{rate == null ? "N/A" : `${eur(rate)}/ч`}</div>
+                <div className="text-xs text-fg-muted">поступления / все часы задач проекта (вкл. переговоры)</div>
+              </div>
+            </div>
+            {pr.stages && <div className="mt-3 whitespace-pre-line text-sm">{pr.stages}</div>}
+            {pr.notes && <div className="mt-1 text-xs text-fg-muted">{pr.notes}</div>}
+            <div className="card mt-3 px-4">
+              {tasks.length === 0 ? <div className="py-3 text-sm text-fg-muted">Нет задач. Добавьте deliverable — время фиксируйте в карточке задачи.</div> : tasks.map((t) => <TaskRow key={t.id} t={t} back={back} today={s.today} week={s.week} showFocus={false} />)}
+            </div>
+            <div className="mt-2 flex gap-4">
+              <Editor label="+ Задача / deliverable"><EntityForm entity="task" back={back} refs={refs} defaults={{ projectId: pr.id, kind: "CLIENT", status: "READY" }} /></Editor>
+              <Editor label="Изменить проект"><EntityForm entity="project" record={pr} back={back} refs={refs} allowArchive /></Editor>
+            </div>
+          </section>
+        );
+      })}
+      <Section title="Новый проект"><div className="card p-4"><EntityForm entity="project" back={back} refs={refs} defaults={{ status: "ACTIVE" }} /></div></Section>
     </div>
   );
 }

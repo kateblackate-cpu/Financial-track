@@ -1,3 +1,11 @@
+// K+ Business OS — модель данных.
+// Правила (см. ТЗ §4):
+//  * все суммы — в евроцентах (Int);
+//  * даты — @db.Date (ISO, без времени);
+//  * null = «неизвестно», а не ноль;
+//  * связи только по id;
+//  * у каждой записи есть createdAt / updatedAt / archivedAt.
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,62 +15,492 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum ProjectStatus {
-  PENDING
-  PAID
-  OVERDUE
+// ---------- Справочник допущений (лист Inputs) ----------
+
+enum ParamStatus {
+  CONFIRMED // подтверждено владельцем / факт
+  ASSUMPTION // допущение, гипотеза
+  TARGET // цель, не прогноз
+  ESTIMATE // оценка
 }
 
-model Client {
-  id        String    @id @default(cuid())
-  name      String
-  createdAt DateTime  @default(now())
-  projects  Project[]
+model Parameter {
+  id         String      @id @default(cuid())
+  key        String      @unique
+  label      String
+  value      Float?
+  unit       String // eur, ratio, hours, weeks, count
+  status     ParamStatus
+  note       String?
+  group      String // finance, capacity, audience, probability
+  sortOrder  Int         @default(0)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  archivedAt DateTime?
+}
+
+model MonthlyTarget {
+  id          String    @id @default(cuid())
+  month       String    @unique // "2027-01"
+  targetCents Int
+  note        String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  archivedAt  DateTime?
+}
+
+model KpiTarget {
+  id         String    @id @default(cuid())
+  metric     String
+  month      String // "2027-01"
+  target     String // текст: "0–1", "тест", "10"
+  sortOrder  Int       @default(0)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  archivedAt DateTime?
+
+  @@unique([metric, month])
+}
+
+// ---------- CRM ----------
+
+model Contact {
+  id               String        @id @default(cuid())
+  name             String
+  company          String?
+  role             String?
+  country          String?
+  channel          String?
+  source           String?
+  lastContactAt    DateTime?     @db.Date
+  marketingConsent Boolean       @default(false)
+  notes            String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  archivedAt       DateTime?
+  deals            Deal[]
+  contracts        Contract[]
+  invoices         Invoice[]
+  transactions     Transaction[]
+  partnerships     Partnership[]
+  projects         Project[]
+}
+
+enum DealStage {
+  NEW
+  QUALIFIED
+  CALL
+  PROPOSAL
+  NEGOTIATION
+  WON
+  LOST
+}
+
+enum DealKind {
+  CLIENT
+  PARTNERSHIP
+  DIGITAL
+}
+
+model Deal {
+  id              String            @id @default(cuid())
+  title           String
+  kind            DealKind          @default(CLIENT)
+  contactId       String?
+  contact         Contact?          @relation(fields: [contactId], references: [id])
+  serviceId       String?
+  service         Service?          @relation(fields: [serviceId], references: [id])
+  amountMinCents  Int?
+  amountMaxCents  Int?
+  stage           DealStage         @default(NEW)
+  probability     Float? // 0..1; null = не оценена
+  expectedClose   DateTime?         @db.Date
+  nextAction      String?
+  nextDate        DateTime?         @db.Date
+  lostReason      String?
+  source          String?
+  notes           String?
+  wonConfirmation String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  archivedAt      DateTime?
+  contracts       Contract[]
+  payments        PaymentSchedule[]
+  partnerships    Partnership[]
+}
+
+enum ContractStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+model Contract {
+  id           String            @id @default(cuid())
+  title        String
+  dealId       String?
+  deal         Deal?             @relation(fields: [dealId], references: [id])
+  contactId    String?
+  contact      Contact?          @relation(fields: [contactId], references: [id])
+  amountCents  Int? // общая сумма или сумма за период, если recurring
+  startDate    DateTime?         @db.Date
+  endDate      DateTime?         @db.Date
+  recurring    Boolean           @default(false)
+  periodMonths Int? // 1 = ежемесячно
+  paymentTerms String?
+  status       ContractStatus    @default(DRAFT)
+  notes        String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  archivedAt   DateTime?
+  invoices     Invoice[]
+  payments     PaymentSchedule[]
+  projects     Project[]
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  CANCELLED
+}
+
+model Invoice {
+  id           String        @id @default(cuid())
+  number       String
+  contractId   String?
+  contract     Contract?     @relation(fields: [contractId], references: [id])
+  contactId    String?
+  contact      Contact?      @relation(fields: [contactId], references: [id])
+  amountCents  Int // без VAT
+  vatCents     Int? // null = VAT не уточнён
+  issueDate    DateTime?     @db.Date
+  dueDate      DateTime?     @db.Date
+  status       InvoiceStatus @default(SENT) // оплачен/частично — вычисляется по транзакциям
+  notes        String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  archivedAt   DateTime?
+  transactions Transaction[]
+}
+
+enum TxType {
+  INCOME
+  EXPENSE
+  TAX
+  TRANSFER
+}
+
+model Transaction {
+  id          String           @id @default(cuid())
+  date        DateTime         @db.Date
+  type        TxType
+  amountCents Int // всегда положительная; для INCOME — без VAT. Для TRANSFER знак задаёт direction
+  vatCents    Int?
+  direction   String? // для TRANSFER: "to_reserve" | "from_reserve" | "other"
+  invoiceId   String?
+  invoice     Invoice?         @relation(fields: [invoiceId], references: [id])
+  contactId   String?
+  contact     Contact?         @relation(fields: [contactId], references: [id])
+  paymentId   String? // строка графика платежей, которую закрывает это поступление
+  payment     PaymentSchedule? @relation(fields: [paymentId], references: [id])
+  category    String?
+  source      String? // откуда запись: manual, csv
+  description String?
+  reconciled  Boolean          @default(false)
+  importHash  String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  archivedAt  DateTime?
+}
+
+enum PaymentStatus {
+  EXPECTED // ожидается, не подтверждено
+  CONFIRMED // подтверждено договором/клиентом
+  PAID
+  CANCELLED
+}
+
+// Строка Pipeline: один ожидаемый платёж, привязанный к дате оплаты.
+model PaymentSchedule {
+  id           String        @id @default(cuid())
+  label        String
+  contractId   String?
+  contract     Contract?     @relation(fields: [contractId], references: [id])
+  dealId       String?
+  deal         Deal?         @relation(fields: [dealId], references: [id])
+  date         DateTime      @db.Date
+  amountCents  Int
+  probability  Float? // null = не оценена
+  status       PaymentStatus @default(EXPECTED)
+  nextAction   String?
+  notes        String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  archivedAt   DateTime?
+  transactions Transaction[]
+}
+
+model PlannedExpense {
+  id          String      @id @default(cuid())
+  label       String
+  category    String // personal, business, tax
+  amountCents Int
+  recurring   Boolean     @default(true) // ежемесячно
+  date        DateTime?   @db.Date // для разовых
+  status      ParamStatus @default(ASSUMPTION)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  archivedAt  DateTime?
+}
+
+// ---------- Услуги и проекты ----------
+
+enum Readiness {
+  IDEA
+  DRAFT
+  READY
+  LIVE
+  BACKLOG
+}
+
+model Service {
+  id            String    @id @default(cuid())
+  name          String    @unique
+  category      String
+  audience      String?
+  scope         String?
+  exclusions    String?
+  priceMinCents Int?
+  priceMaxCents Int?
+  priceNote     String?
+  hours         Float?
+  readiness     Readiness @default(IDEA)
+  templateUrl   String?
+  nextStep      String?
+  sortOrder     Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  archivedAt    DateTime?
+  deals         Deal[]
+}
+
+enum ProjectStatus {
+  PLANNED
+  ACTIVE
+  ON_HOLD
+  DONE
+  CANCELLED
 }
 
 model Project {
   id          String        @id @default(cuid())
-  name        String
-  client      Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  clientId    String
-  amount      Float
-  currency    String
-  paymentDate DateTime?
-  status      ProjectStatus @default(PENDING)
-  hoursSpent  Float         @default(0)
+  title       String
+  contractId  String?
+  contract    Contract?     @relation(fields: [contractId], references: [id])
+  contactId   String?
+  contact     Contact?      @relation(fields: [contactId], references: [id])
+  stages      String?
+  deadline    DateTime?     @db.Date
+  budgetHours Float?
+  status      ProjectStatus @default(ACTIVE)
+  notes       String?
   createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  archivedAt  DateTime?
+  tasks       Task[]
 }
 
-model Expense {
-  id        String   @id @default(cuid())
-  name      String
-  amount    Float
-  currency  String
-  recurring Boolean  @default(false)
-  date      DateTime
-  createdAt DateTime @default(now())
+// ---------- Цели, инициативы, задачи ----------
+
+enum GoalStatus {
+  ACTIVE
+  ACHIEVED
+  PAUSED
+  DROPPED
 }
 
-model Dividend {
-  id        String   @id @default(cuid())
-  amount    Float
-  currency  String
-  date      DateTime
-  createdAt DateTime @default(now())
+model Goal {
+  id          String       @id @default(cuid())
+  title       String
+  metric      String
+  baseline    String?
+  target      String
+  deadline    DateTime?    @db.Date
+  direction   String // finance, sales, product, visibility, partnerships
+  status      GoalStatus   @default(ACTIVE)
+  notes       String?
+  sortOrder   Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  archivedAt  DateTime?
+  initiatives Initiative[]
 }
 
-model Settings {
-  id                Int      @id @default(1)
-  baseCurrency      String   @default("EUR")
-  exchangeRates     Json     @default("{}")
-  taxRatePercent    Float    @default(20)
-  salaryAmount      Float    @default(2000)
-  cushionGoalMonths Int      @default(6)
-  basketLife        Float    @default(50)
-  basketCushion     Float    @default(20)
-  basketInvest      Float    @default(15)
-  basketDevelopment Float    @default(10)
-  basketFree        Float    @default(5)
-  isDemo            Boolean  @default(true)
-  updatedAt         DateTime @updatedAt
+model Initiative {
+  id               String     @id @default(cuid())
+  code             String     @unique // A..G
+  goalId           String?
+  goal             Goal?      @relation(fields: [goalId], references: [id])
+  title            String
+  period           String?
+  successCriterion String?
+  priority         Int        @default(3) // 1 — высший
+  hoursBudget      Float?
+  status           GoalStatus @default(ACTIVE)
+  notes            String?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  archivedAt       DateTime?
+  tasks            Task[]
+}
+
+enum TaskStatus {
+  BACKLOG
+  READY
+  IN_PROGRESS
+  BLOCKED
+  DONE
+  CANCELLED
+}
+
+enum TaskKind {
+  STRATEGIC
+  CLIENT
+  ADMIN
+}
+
+model Task {
+  id              String      @id @default(cuid())
+  code            String?     @unique // "A1"
+  initiativeId    String?
+  initiative      Initiative? @relation(fields: [initiativeId], references: [id])
+  projectId       String?
+  project         Project?    @relation(fields: [projectId], references: [id])
+  kind            TaskKind    @default(STRATEGIC)
+  title           String // глагол + результат
+  result          String? // ожидаемый измеримый результат
+  dueDate         DateTime?   @db.Date
+  estimateMinutes Int?
+  actualMinutes   Int         @default(0)
+  status          TaskStatus  @default(BACKLOG)
+  evidence        String? // результат или ссылка — обязателен для DONE
+  blockedReason   String?
+  nextAction      String?
+  trigger         String? // «по событию»: условие запуска
+  focusWeek       DateTime?   @db.Date // понедельник недели, если задача в тройке недели
+  postponeLog     Json        @default("[]")
+  sortOrder       Int         @default(0)
+  completedAt     DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  archivedAt      DateTime?
+  dependsOn       Task[]      @relation("TaskDeps")
+  dependents      Task[]      @relation("TaskDeps")
+  timeLogs        TimeLog[]
+}
+
+model TimeLog {
+  id         String    @id @default(cuid())
+  taskId     String?
+  task       Task?     @relation(fields: [taskId], references: [id])
+  date       DateTime  @db.Date
+  minutes    Int
+  billable   Boolean   @default(false)
+  category   String?
+  note       String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  archivedAt DateTime?
+}
+
+// ---------- Product Lab, Visibility, Partnerships ----------
+
+model Experiment {
+  id          String    @id @default(cuid())
+  title       String
+  hypothesis  String
+  metric      String
+  threshold   String?
+  sample      String?
+  budgetCents Int?
+  priceCents  Int?
+  deadline    DateTime? @db.Date
+  visitors    Int?
+  purchases   Int?
+  refunds     Int?
+  decision    String? // go / no-go / extend / null
+  evidence    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  archivedAt  DateTime?
+}
+
+model Content {
+  id         String    @id @default(cuid())
+  format     String // story, reel, post, carousel, linkedin
+  topic      String
+  pillar     String? // lifestyle, expertise, commercial
+  audience   String? // founder, creator, both
+  cta        String?
+  date       DateTime? @db.Date
+  status     String    @default("idea") // idea, planned, published
+  link       String?
+  reach      Int?
+  saves      Int?
+  shares     Int?
+  clicks     Int?
+  inquiries  Int?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  archivedAt DateTime?
+}
+
+model Partnership {
+  id               String    @id @default(cuid())
+  brand            String
+  contactId        String?
+  contact          Contact?  @relation(fields: [contactId], references: [id])
+  dealId           String?
+  deal             Deal?     @relation(fields: [dealId], references: [id])
+  format           String?
+  cashFeeCents     Int? // null = неизвестно
+  giftedValueCents Int? // бартер — не выручка
+  usageRights      String?
+  exclusivity      String?
+  deadline         DateTime? @db.Date
+  disclosure       String?
+  status           String    @default("inbound") // inbound, negotiating, agreed, delivered, paid, declined
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  archivedAt       DateTime?
+}
+
+// ---------- Weekly Review ----------
+
+model WeeklyReview {
+  id           String    @id @default(cuid())
+  weekStart    DateTime  @unique @db.Date
+  snapshot     Json // метрики на момент закрытия недели (не переписываются)
+  inquiries    Int?
+  proposals    Int?
+  sales        Int?
+  newContacts  Int?
+  digitalSales Int?
+  paidCollabs  Int?
+  hours        Float?
+  conclusions  String?
+  blockers     String?
+  taskIds      Json      @default("[]")
+  approvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  archivedAt   DateTime?
+}
+
+model AppMeta {
+  id        Int       @id @default(1)
+  seededAt  DateTime?
+  updatedAt DateTime  @updatedAt
 }

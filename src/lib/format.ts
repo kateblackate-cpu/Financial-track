@@ -1,47 +1,56 @@
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  EUR: "€",
-  USD: "$",
-  GBP: "£",
-};
+// Форматирование для интерфейса. null → «неизвестно», никогда не «0».
 
-export function currencySymbol(code: string): string {
-  return CURRENCY_SYMBOLS[code] ?? code;
-}
+export const UNKNOWN = "—";
 
-export function formatMoney(amount: number, currency: string): string {
-  const symbol = currencySymbol(currency);
-  const sign = amount < 0 ? "-" : "";
-  const value = Math.abs(round2(amount)).toLocaleString("ru-RU", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+export function eur(cents: number | null | undefined, opts: { precise?: boolean; sign?: boolean } = {}): string {
+  if (cents == null) return UNKNOWN;
+  const v = cents / 100;
+  const s = Math.abs(v).toLocaleString("ru-RU", {
+    minimumFractionDigits: opts.precise ? 2 : 0,
+    maximumFractionDigits: opts.precise ? 2 : 0,
   });
-  return `${sign}${value} ${symbol}`;
+  const sign = v < 0 ? "−" : opts.sign && v > 0 ? "+" : "";
+  return `${sign}€${s}`;
 }
 
-export function formatMoneyPrecise(amount: number, currency: string): string {
-  const symbol = currencySymbol(currency);
-  const sign = amount < 0 ? "-" : "";
-  const value = Math.abs(round2(amount)).toLocaleString("ru-RU", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return `${sign}${value} ${symbol}`;
+export function eurRange(min: number | null, max: number | null): string {
+  if (min == null && max == null) return "сумма неизвестна";
+  if (min == null || max == null || min === max) return eur(min ?? max);
+  return `${eur(min)}–${eur(max).replace("€", "")}`;
 }
 
-export function formatPercent(value: number): string {
-  return `${value.toLocaleString("ru-RU", { maximumFractionDigits: 1 })}%`;
+export function pct(r: number | null | undefined, digits = 0): string {
+  if (r == null) return "N/A";
+  return `${(r * 100).toLocaleString("ru-RU", { maximumFractionDigits: digits })}%`;
 }
 
-export function formatMonthLabel(monthKey: string): string {
-  const [y, m] = monthKey.split("-").map(Number);
-  const date = new Date(Date.UTC(y, m - 1, 1));
-  return date.toLocaleDateString("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
+export function hours(minutes: number | null | undefined): string {
+  if (minutes == null) return UNKNOWN;
+  const h = minutes / 60;
+  return `${h.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} ч`;
 }
 
-export function formatDate(date: Date): string {
-  return date.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
+const MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+const MONTHS_NOM = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+
+export function dateShort(iso: string | null | undefined): string {
+  if (!iso) return UNKNOWN;
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${MONTHS[m - 1]}${y !== 2026 && y !== 2027 ? ` ${y}` : ""}`;
 }
 
-function round2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+export function dateFull(iso: string | null | undefined): string {
+  if (!iso) return UNKNOWN;
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+export function monthLabel(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return `${MONTHS_NOM[m - 1]} ${y}`;
+}
+
+export function monthShort(month: string): string {
+  const [, m] = month.split("-").map(Number);
+  return MONTHS[m - 1];
 }

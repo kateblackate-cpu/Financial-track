@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "crypto";
 
-export const SESSION_COOKIE_NAME = "money_session";
+export const SESSION_COOKIE_NAME = "kplus_session";
 
 function getAppPassword(): string {
   const pwd = process.env.APP_PASSWORD;
@@ -38,5 +38,14 @@ export function isValidSessionCookie(value: string | undefined): boolean {
     return timingSafeEqual(a, b);
   } catch {
     return false;
+  }
+}
+
+/** Проверка сессии внутри каждого server action (они доступны прямым POST). */
+export async function requireAuth(): Promise<void> {
+  const { cookies } = await import("next/headers");
+  const store = await cookies();
+  if (!isValidSessionCookie(store.get(SESSION_COOKIE_NAME)?.value)) {
+    throw new Error("Unauthorized");
   }
 }

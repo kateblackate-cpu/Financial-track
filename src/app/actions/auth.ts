@@ -6,7 +6,7 @@ import { verifyPassword, createSessionCookieValue, SESSION_COOKIE_NAME } from "@
 
 export async function login(formData: FormData) {
   const password = String(formData.get("password") ?? "");
-  const next = String(formData.get("next") ?? "/dashboard");
+  const next = String(formData.get("next") ?? "/today");
 
   let ok = false;
   try {
@@ -28,7 +28,7 @@ export async function login(formData: FormData) {
     maxAge: 60 * 60 * 24 * 30,
   });
 
-  redirect(next.startsWith("/") ? next : "/dashboard");
+  redirect(next.startsWith("/") ? next : "/today");
 }
 
 export async function logout() {
